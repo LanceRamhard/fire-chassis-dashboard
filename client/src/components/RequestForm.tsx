@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -321,6 +321,13 @@ export default function RequestForm() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<number | undefined>();
 
+  // Snapshot of the form as it was last persisted to the server (on save, or
+  // when loaded from Saved & Quoted). While the form still matches this
+  // snapshot the work is already saved — not an unsaved draft — so it is never
+  // mirrored to localStorage and never triggers a "Draft restored" on return.
+  // Editing past the snapshot makes the form dirty again and drafting resumes.
+  const savedSnapshot = useRef<string | null>(null);
+
   // On mount, restore the form. An explicit load from the Saved & Quoted tab
   // takes precedence; otherwise pick up any auto-saved draft so the user
   // resumes exactly where they left off.
@@ -328,6 +335,7 @@ export default function RequestForm() {
     if (pendingLoad) {
       setForm(pendingLoad.form);
       setEditingId(pendingLoad.id);
+      savedSnapshot.current = JSON.stringify(pendingLoad.form);
       pendingLoad = null;
       return;
     }
@@ -340,9 +348,17 @@ export default function RequestForm() {
   }, [toast]);
 
   // Auto-save the in-progress request to localStorage on every change (lightly
-  // debounced). Blank forms are skipped and clear any existing draft.
+  // debounced). A form that still matches its last-saved snapshot is already
+  // persisted, so the draft is cleared rather than rewritten; blank forms are
+  // likewise skipped.
   useEffect(() => {
-    const t = setTimeout(() => saveDraft(form, editingId), 400);
+    const t = setTimeout(() => {
+      if (savedSnapshot.current !== null && JSON.stringify(form) === savedSnapshot.current) {
+        clearDraft();
+        return;
+      }
+      saveDraft(form, editingId);
+    }, 400);
     return () => clearTimeout(t);
   }, [form, editingId]);
 
@@ -609,6 +625,12 @@ export default function RequestForm() {
     onSuccess: async res => {
       const data = await res.json();
       setEditingId(data.id);
+      // The form is now persisted server-side, so it is no longer an unsaved
+      // draft: record it as the saved snapshot and drop any lingering draft.
+      // The form stays on screen (so Print still works), but returning to this
+      // page later opens blank instead of "restoring" the saved request.
+      savedSnapshot.current = JSON.stringify(form);
+      clearDraft();
       queryClient.invalidateQueries({ queryKey: ["/api/requests"] });
       toast({ title: "Saved", description: `"${data.configName}" saved.` });
     },
@@ -671,7 +693,7 @@ export default function RequestForm() {
 
         {/* ── Toolbar ──────────────────────────────────────────────────────── */}
         <div className="no-print flex flex-wrap items-center gap-2 mb-4">
-          <button className="vipr-btn-ghost" onClick={() => { setForm(EMPTY_FORM); setEditingId(undefined); clearDraft(); }}>
+          <button className="vipr-btn-ghost" onClick={() => { setForm(EMPTY_FORM); setEditingId(undefined); savedSnapshot.current = null; clearDraft(); }}>
             <RefreshCw size={12} /> New Form
           </button>
           <button
