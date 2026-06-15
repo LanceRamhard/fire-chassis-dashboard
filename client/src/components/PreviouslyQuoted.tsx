@@ -13,7 +13,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import type { QuoteWithFiles, ChassisRequest, ChassisConfig } from "@shared/schema";
+import type { QuoteWithFiles, ChassisRequest, ChassisRequestWithFiles, ChassisConfig } from "@shared/schema";
 import { MANUFACTURERS, APPARATUS_TYPES, ALL_CABS, ALL_ENGINES, ALL_FRONT_AXLES, ALL_REAR_AXLES } from "@/lib/chassis-data";
 import { scheduleFormLoad } from "./RequestForm";
 import { format } from "date-fns";
@@ -55,7 +55,7 @@ interface Row {
   key: string;
   kind: "quote" | "request";
   quote?: QuoteWithFiles;
-  request?: ChassisRequest;
+  request?: ChassisRequestWithFiles;
   manufacturer: string;
   title: string;
   subtitle: string | null;        // quote notes / request customer name
@@ -91,7 +91,7 @@ function quoteRow(q: QuoteWithFiles): Row {
   };
 }
 
-function requestRow(r: ChassisRequest, configs: ChassisConfig[]): Row {
+function requestRow(r: ChassisRequestWithFiles, configs: ChassisConfig[]): Row {
   const fd = r.formData as any;
   return {
     key: `r${r.id}`, kind: "request", request: r,
@@ -107,7 +107,7 @@ function requestRow(r: ChassisRequest, configs: ChassisConfig[]): Row {
     price: null,
     quoteDate: null,
     createdAt: new Date(r.createdAt),
-    searchText: [r.configName, fd.customerName, fd.city, fd.state]
+    searchText: [r.configName, fd.customerName, fd.city, fd.state, ...r.files.map(f => f.originalName)]
       .filter(Boolean).join(" ").toLowerCase(),
   };
 }
@@ -230,7 +230,7 @@ function FilterSelect(
 
 // ─── Upload dialog ────────────────────────────────────────────────────────────
 export function UploadQuoteDialog(
-  { presetRequestId, trigger }: { presetRequestId?: number; trigger?: React.ReactNode } = {}
+  { trigger }: { trigger?: React.ReactNode } = {}
 ) {
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
@@ -253,7 +253,7 @@ export function UploadQuoteDialog(
   const { data: configs = [] } = useQuery<ChassisConfig[]>({ queryKey: ["/api/configs"] });
 
   const reset = () => {
-    setRequestId(presetRequestId ? String(presetRequestId) : "");
+    setRequestId("");
     setTitle(""); setManufacturer(""); setTruckModel(""); setApparatusType("");
     setCabConfig(""); setEngine(""); setFrontAxle(""); setRearAxle("");
     setQuotedPrice(""); setQuoteDate(""); setNotes(""); setFiles([]);
@@ -310,16 +310,11 @@ export function UploadQuoteDialog(
 
   const canSubmit = title.trim() && manufacturer && files.length > 0 && !uploadMutation.isPending;
 
-  // Reset on close; prefill from the preset request on open.
+  // Reset on close / open.
   const handleOpenChange = (next: boolean) => {
-    if (next) {
-      reset();
-      if (presetRequestId) linkToRequest(String(presetRequestId));
-    }
+    if (next) reset();
     setOpen(next);
   };
-
-  const linkedReq = requests.find(r => String(r.id) === requestId);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -333,7 +328,7 @@ export function UploadQuoteDialog(
       <DialogContent style={{ background: "var(--vipr-surface-2)", border: "1px solid var(--vipr-border)", color: "var(--vipr-text)", maxWidth: "560px", maxHeight: "88vh", overflowY: "auto" }}>
         <DialogHeader>
           <DialogTitle style={{ color: "var(--vipr-text)", fontSize: "14px" }}>
-            {presetRequestId ? "Attach Documents to Request" : "Upload Received Quote"}
+            Upload Received Quote
           </DialogTitle>
           <DialogDescription style={{ color: "var(--vipr-text-muted)", fontSize: "11px" }}>
             Attach the quote and spec documents received from the manufacturer so others can reference them for similar trucks.
@@ -342,27 +337,15 @@ export function UploadQuoteDialog(
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
           {/* Link to a saved request — pre-fills metadata so it isn't re-entered */}
-          {presetRequestId ? (
-            linkedReq && (
-              <div style={{ gridColumn: "1 / -1" }} className="flex items-center gap-1.5"
-                data-testid="text-linked-request">
-                <Link2 size={11} style={{ color: "var(--vipr-orange)" }} />
-                <span style={{ fontSize: "11px", color: "var(--vipr-text-muted)" }}>
-                  Linking to <strong style={{ color: "var(--vipr-text)" }}>{linkedReq.configName}</strong>
-                </span>
-              </div>
-            )
-          ) : (
-            <div style={{ gridColumn: "1 / -1" }}>
-              <div className="vipr-field-label">Link to Saved Request (optional)</div>
-              <select className="vipr-input" value={requestId}
-                onChange={e => linkToRequest(e.target.value)}
-                data-testid="select-quote-request">
-                <option value="">None — standalone quote</option>
-                {requests.map(r => <option key={r.id} value={r.id}>{r.configName}</option>)}
-              </select>
-            </div>
-          )}
+          <div style={{ gridColumn: "1 / -1" }}>
+            <div className="vipr-field-label">Link to Saved Request (optional)</div>
+            <select className="vipr-input" value={requestId}
+              onChange={e => linkToRequest(e.target.value)}
+              data-testid="select-quote-request">
+              <option value="">None — standalone quote</option>
+              {requests.map(r => <option key={r.id} value={r.id}>{r.configName}</option>)}
+            </select>
+          </div>
           <div style={{ gridColumn: "1 / -1" }}>
             <div className="vipr-field-label">Title *</div>
             <input className="vipr-input" value={title} onChange={e => setTitle(e.target.value)}
@@ -475,6 +458,102 @@ export function UploadQuoteDialog(
   );
 }
 
+// ─── Attach documents to a saved request ──────────────────────────────────────
+// Adds documents straight onto an existing request so they live on that
+// request's card — no separate quote entry, so the request isn't duplicated.
+function AttachDocumentsDialog({ requestId, configName }: { requestId: number; configName: string }) {
+  const { toast } = useToast();
+  const [open, setOpen] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const reset = () => {
+    setFiles([]);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const attachMutation = useMutation({
+    mutationFn: async () => {
+      const fd = new FormData();
+      files.forEach(f => fd.append("files", f));
+      const res = await fetch(`${API_BASE}/api/requests/${requestId}/files`, { method: "POST", body: fd });
+      if (!res.ok) throw new Error((await res.text()) || res.statusText);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/requests"] });
+      toast({ title: "Documents attached", description: `Added to "${configName}".` });
+      reset();
+      setOpen(false);
+    },
+    onError: (err: Error) => {
+      toast({ title: "Attach failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const canSubmit = files.length > 0 && !attachMutation.isPending;
+
+  const handleOpenChange = (next: boolean) => {
+    if (next) reset();
+    setOpen(next);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogTrigger asChild>
+        <button
+          className="vipr-btn-ghost"
+          style={{ padding: "5px 8px" }}
+          title="Attach quote / spec documents"
+          data-testid={`button-attach-${requestId}`}
+        >
+          <Paperclip size={11} />
+        </button>
+      </DialogTrigger>
+      <DialogContent style={{ background: "var(--vipr-surface-2)", border: "1px solid var(--vipr-border)", color: "var(--vipr-text)", maxWidth: "480px" }}>
+        <DialogHeader>
+          <DialogTitle style={{ color: "var(--vipr-text)", fontSize: "14px" }}>Attach Documents</DialogTitle>
+          <DialogDescription style={{ color: "var(--vipr-text-muted)", fontSize: "11px" }}>
+            Add quote and spec documents to <strong style={{ color: "var(--vipr-text)" }}>{configName}</strong>. They stay on this request and are available to download for everyone.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div>
+          <div className="vipr-field-label">Documents * (quote, spec sheet — PDF, Word, Excel, images)</div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.png,.jpg,.jpeg,.gif,.webp"
+            onChange={e => setFiles(Array.from(e.target.files ?? []))}
+            data-testid={`input-attach-files-${requestId}`}
+            className="vipr-input"
+            style={{ padding: "6px" }}
+          />
+          {files.length > 0 && (
+            <div style={{ marginTop: "6px", display: "flex", flexDirection: "column", gap: "2px" }}>
+              {files.map((f, i) => (
+                <div key={i} className="flex items-center gap-1.5" style={{ fontSize: "10px", color: "var(--vipr-text-muted)" }}>
+                  <Paperclip size={9} /> {f.name} <span style={{ color: "var(--vipr-text-faint)" }}>({formatFileSize(f.size)})</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <DialogFooter style={{ marginTop: "16px" }}>
+          <button className="vipr-btn-ghost" onClick={() => setOpen(false)}>Cancel</button>
+          <button className="vipr-btn-primary" onClick={() => attachMutation.mutate()}
+            disabled={!canSubmit} style={{ opacity: canSubmit ? 1 : 0.5 }}
+            data-testid={`button-submit-attach-${requestId}`}>
+            <Upload size={12} /> {attachMutation.isPending ? "Attaching…" : "Attach"}
+          </button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ─── Saved & Quoted tab ───────────────────────────────────────────────────────
 // Merged view: saved chassis requests and uploaded quotes in one filtered,
 // sortable grid of cards. Requests can be loaded back into the form or have
@@ -493,7 +572,7 @@ export default function PreviouslyQuoted({ onLoad }: { onLoad?: () => void } = {
   const activeSpecCount = SPEC_FILTERS.filter(f => specFilters[f.key] !== "all").length;
 
   const { data: quotes = [], isLoading: quotesLoading } = useQuery<QuoteWithFiles[]>({ queryKey: ["/api/quotes"] });
-  const { data: requests = [], isLoading: requestsLoading } = useQuery<ChassisRequest[]>({ queryKey: ["/api/requests"] });
+  const { data: requests = [], isLoading: requestsLoading } = useQuery<ChassisRequestWithFiles[]>({ queryKey: ["/api/requests"] });
   const { data: configs = [] } = useQuery<ChassisConfig[]>({ queryKey: ["/api/configs"] });
   const isLoading = quotesLoading || requestsLoading;
 
@@ -776,6 +855,27 @@ export default function PreviouslyQuoted({ onLoad }: { onLoad?: () => void } = {
                     </div>
                   )}
 
+                  {/* Request documents — attached directly to the request */}
+                  {!isQuote && r.request!.files.length > 0 && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "3px", marginBottom: "8px" }}>
+                      {r.request!.files.map(f => (
+                        <a
+                          key={f.id}
+                          href={`${API_BASE}/api/request-files/${f.id}/download`}
+                          className="flex items-center gap-1.5"
+                          style={{ fontSize: "10px", color: "var(--vipr-text)", textDecoration: "none", padding: "3px 6px", borderRadius: "4px", border: "1px solid var(--vipr-border)", background: "var(--vipr-surface-2)" }}
+                          data-testid={`link-download-request-${f.id}`}
+                          title={`Download ${f.originalName}`}
+                        >
+                          <FileText size={10} style={{ color: "var(--vipr-orange)", flexShrink: 0 }} />
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{f.originalName}</span>
+                          <span style={{ color: "var(--vipr-text-faint)", flexShrink: 0 }}>{formatFileSize(f.fileSize)}</span>
+                          <Download size={10} style={{ color: "var(--vipr-text-muted)", flexShrink: 0 }} />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+
                   {/* Footer — quotes: added date + delete; requests: load / attach / delete */}
                   {isQuote ? (
                     <div className="flex items-center justify-between">
@@ -829,18 +929,9 @@ export default function PreviouslyQuoted({ onLoad }: { onLoad?: () => void } = {
                         >
                           <FolderOpen size={11} /> Load
                         </button>
-                        <UploadQuoteDialog
-                          presetRequestId={r.request!.id}
-                          trigger={
-                            <button
-                              className="vipr-btn-ghost"
-                              style={{ padding: "5px 8px" }}
-                              title="Attach quote / spec documents"
-                              data-testid={`button-attach-${r.request!.id}`}
-                            >
-                              <Paperclip size={11} />
-                            </button>
-                          }
+                        <AttachDocumentsDialog
+                          requestId={r.request!.id}
+                          configName={r.request!.configName}
                         />
                         <AlertDialog>
                           <AlertDialogTrigger asChild>

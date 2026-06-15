@@ -4,6 +4,7 @@ import { eq, desc } from "drizzle-orm";
 import path from "path";
 import {
   chassisRequests,   type ChassisRequest,   type InsertChassisRequest,
+  requestFiles,      type RequestFile,      type ChassisRequestWithFiles,
   chassisConfigs,    type ChassisConfig,    type InsertChassisConfig,
   dropdownOptions,   type DropdownOptions,  type InsertDropdownOptions,
   dependencyRules,   type DependencyRule,   type InsertDependencyRule,
@@ -65,11 +66,14 @@ function deserializeDependency(row: typeof dependencyRules.$inferSelect): Depend
 // ─── Storage interface ────────────────────────────────────────────────────────
 export interface IStorage {
   // Chassis Requests
-  getChassisRequests(): Promise<ChassisRequest[]>;
-  getChassisRequest(id: number): Promise<ChassisRequest | undefined>;
-  createChassisRequest(req: InsertChassisRequest): Promise<ChassisRequest>;
-  updateChassisRequest(id: number, req: Partial<InsertChassisRequest>): Promise<ChassisRequest | undefined>;
-  deleteChassisRequest(id: number): Promise<boolean>;
+  getChassisRequests(): Promise<ChassisRequestWithFiles[]>;
+  getChassisRequest(id: number): Promise<ChassisRequestWithFiles | undefined>;
+  createChassisRequest(req: InsertChassisRequest): Promise<ChassisRequestWithFiles>;
+  updateChassisRequest(id: number, req: Partial<InsertChassisRequest>): Promise<ChassisRequestWithFiles | undefined>;
+  deleteChassisRequest(id: number): Promise<RequestFile[] | undefined>; // returns removed files for disk cleanup
+  addRequestFiles(requestId: number, files: NewQuoteFile[]): Promise<ChassisRequestWithFiles | undefined>;
+  getRequestFile(fileId: number): Promise<RequestFile | undefined>;
+  deleteRequestFile(fileId: number): Promise<RequestFile | undefined>;
 
   // Chassis Configs
   getChassisConfigs(): Promise<ChassisConfig[]>;
@@ -115,17 +119,22 @@ export interface NewQuoteFile {
 // ─── Database Storage ─────────────────────────────────────────────────────────
 export class DatabaseStorage implements IStorage {
   // ── Chassis Requests ────────────────────────────────────────────────────────
-  async getChassisRequests(): Promise<ChassisRequest[]> {
+  private withRequestFiles(req: ChassisRequest): ChassisRequestWithFiles {
+    const files = db.select().from(requestFiles).where(eq(requestFiles.requestId, req.id)).all();
+    return { ...req, files };
+  }
+
+  async getChassisRequests(): Promise<ChassisRequestWithFiles[]> {
     const rows = db.select().from(chassisRequests).orderBy(desc(chassisRequests.createdAt)).all();
-    return rows.map(deserializeRequest);
+    return rows.map(r => this.withRequestFiles(deserializeRequest(r)));
   }
 
-  async getChassisRequest(id: number): Promise<ChassisRequest | undefined> {
+  async getChassisRequest(id: number): Promise<ChassisRequestWithFiles | undefined> {
     const row = db.select().from(chassisRequests).where(eq(chassisRequests.id, id)).get();
-    return row ? deserializeRequest(row) : undefined;
+    return row ? this.withRequestFiles(deserializeRequest(row)) : undefined;
   }
 
-  async createChassisRequest(req: InsertChassisRequest): Promise<ChassisRequest> {
+  async createChassisRequest(req: InsertChassisRequest): Promise<ChassisRequestWithFiles> {
     const now = new Date();
     const result = db.insert(chassisRequests).values({
       configName:   req.configName,
@@ -134,21 +143,43 @@ export class DatabaseStorage implements IStorage {
       createdAt:    now,
       updatedAt:    now,
     }).returning().get();
-    return deserializeRequest(result);
+    return this.withRequestFiles(deserializeRequest(result));
   }
 
-  async updateChassisRequest(id: number, req: Partial<InsertChassisRequest>): Promise<ChassisRequest | undefined> {
+  async updateChassisRequest(id: number, req: Partial<InsertChassisRequest>): Promise<ChassisRequestWithFiles | undefined> {
     const updates: Record<string, unknown> = { updatedAt: new Date() };
     if (req.configName   !== undefined) updates.configName   = req.configName;
     if (req.manufacturer !== undefined) updates.manufacturer = req.manufacturer;
     if (req.formData     !== undefined) updates.formData     = toJson(req.formData);
     const result = db.update(chassisRequests).set(updates).where(eq(chassisRequests.id, id)).returning().get();
-    return result ? deserializeRequest(result) : undefined;
+    return result ? this.withRequestFiles(deserializeRequest(result)) : undefined;
   }
 
-  async deleteChassisRequest(id: number): Promise<boolean> {
+  async deleteChassisRequest(id: number): Promise<RequestFile[] | undefined> {
+    const files = db.select().from(requestFiles).where(eq(requestFiles.requestId, id)).all();
     const result = db.delete(chassisRequests).where(eq(chassisRequests.id, id)).returning().get();
-    return !!result;
+    if (!result) return undefined;
+    // ON DELETE CASCADE removes the rows; caller removes the files from disk
+    return files;
+  }
+
+  async addRequestFiles(requestId: number, files: NewQuoteFile[]): Promise<ChassisRequestWithFiles | undefined> {
+    const row = db.select().from(chassisRequests).where(eq(chassisRequests.id, requestId)).get();
+    if (!row) return undefined;
+    const now = new Date();
+    for (const f of files) {
+      db.insert(requestFiles).values({ requestId, ...f, createdAt: now }).run();
+    }
+    db.update(chassisRequests).set({ updatedAt: now }).where(eq(chassisRequests.id, requestId)).run();
+    return this.withRequestFiles(deserializeRequest(row));
+  }
+
+  async getRequestFile(fileId: number): Promise<RequestFile | undefined> {
+    return db.select().from(requestFiles).where(eq(requestFiles.id, fileId)).get();
+  }
+
+  async deleteRequestFile(fileId: number): Promise<RequestFile | undefined> {
+    return db.delete(requestFiles).where(eq(requestFiles.id, fileId)).returning().get();
   }
 
   // ── Chassis Configs ─────────────────────────────────────────────────────────

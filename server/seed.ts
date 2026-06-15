@@ -79,6 +79,16 @@ export function createTables() {
       file_size     INTEGER NOT NULL,
       created_at    INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS request_files (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id    INTEGER NOT NULL REFERENCES chassis_requests(id) ON DELETE CASCADE,
+      file_name     TEXT    NOT NULL,
+      original_name TEXT    NOT NULL,
+      mime_type     TEXT    NOT NULL,
+      file_size     INTEGER NOT NULL,
+      created_at    INTEGER NOT NULL
+    );
   `);
 
   // Idempotent migration for pre-existing DBs: the legacy table stored a single

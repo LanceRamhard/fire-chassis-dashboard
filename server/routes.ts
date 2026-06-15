@@ -36,8 +36,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   app.delete("/api/requests/:id", async (req, res) => {
-    const ok = await storage.deleteChassisRequest(Number(req.params.id));
-    if (!ok) return res.status(404).json({ message: "Not found" });
+    const removed = await storage.deleteChassisRequest(Number(req.params.id));
+    if (!removed) return res.status(404).json({ message: "Not found" });
+    removed.forEach(f => deleteStoredFile(f.fileName));
     res.json({ success: true });
   });
 
@@ -224,6 +225,35 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.delete("/api/quote-files/:fileId", async (req, res) => {
     const removed = await storage.deleteQuoteFile(Number(req.params.fileId));
+    if (!removed) return res.status(404).json({ message: "Not found" });
+    deleteStoredFile(removed.fileName);
+    res.json({ success: true });
+  });
+
+  // ── Request documents (attached directly to a saved request) ───────────────
+  // Attach one or more documents to an existing request, keeping them on that
+  // request's card rather than creating a separate quote.
+  app.post("/api/requests/:id/files", quoteUpload.array("files"), async (req, res) => {
+    const files = uploadedFiles(req);
+    if (files.length === 0) return res.status(400).json({ message: "At least one file is required" });
+    const updated = await storage.addRequestFiles(Number(req.params.id), files);
+    if (!updated) {
+      files.forEach(f => deleteStoredFile(f.fileName));
+      return res.status(404).json({ message: "Not found" });
+    }
+    res.json(updated);
+  });
+
+  app.get("/api/request-files/:fileId/download", async (req, res) => {
+    const file = await storage.getRequestFile(Number(req.params.fileId));
+    if (!file) return res.status(404).json({ message: "Not found" });
+    const filePath = storedFilePath(file.fileName);
+    if (!fs.existsSync(filePath)) return res.status(404).json({ message: "File missing on disk" });
+    res.download(filePath, file.originalName);
+  });
+
+  app.delete("/api/request-files/:fileId", async (req, res) => {
+    const removed = await storage.deleteRequestFile(Number(req.params.fileId));
     if (!removed) return res.status(404).json({ message: "Not found" });
     deleteStoredFile(removed.fileName);
     res.json({ success: true });
