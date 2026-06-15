@@ -21,6 +21,22 @@ export const insertChassisRequestSchema = createInsertSchema(chassisRequests).om
 export type InsertChassisRequest = z.infer<typeof insertChassisRequestSchema>;
 export type ChassisRequest = typeof chassisRequests.$inferSelect;
 
+// Documents (quotes, spec sheets, …) attached directly to a saved request.
+// Mirrors quote_files but keyed to a request, so attaching a document to a
+// request keeps it on that one card instead of spawning a separate quote.
+export const requestFiles = sqliteTable("request_files", {
+  id:           integer("id").primaryKey({ autoIncrement: true }),
+  requestId:    integer("request_id").notNull().references(() => chassisRequests.id, { onDelete: "cascade" }),
+  fileName:     text("file_name").notNull(),          // stored name on disk (random)
+  originalName: text("original_name").notNull(),      // name shown to users / on download
+  mimeType:     text("mime_type").notNull(),
+  fileSize:     integer("file_size").notNull(),
+  createdAt:    integer("created_at", { mode: "timestamp" }).notNull(),
+});
+
+export type RequestFile = typeof requestFiles.$inferSelect;
+export type ChassisRequestWithFiles = ChassisRequest & { files: RequestFile[] };
+
 // ─── Option Configuration (per-model field whitelists) ───────────────────────
 export const chassisConfigs = sqliteTable("chassis_configs", {
   id:           integer("id").primaryKey({ autoIncrement: true }),
