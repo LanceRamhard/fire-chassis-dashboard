@@ -487,6 +487,9 @@
   /* Hide everything except the form */
   .no-print { display: none !important; }
   footer    { display: none !important; }
+  /* Unselected fields and empty sections drop off the printed spec so only
+     what was actually chosen prints — no blank rows to second-guess. */
+  .print-empty { display: none !important; }
   /* Suppress any Radix portals/dropdowns that float outside the layout */
   [data-radix-popper-content-wrapper] { display: none !important; }
 
@@ -633,11 +636,13 @@
     color: white !important;
   }
 
-  /* Segmented option pills print like the manufacturer pills */
+  /* Segmented option pills print like the manufacturer pills — but only the
+     chosen pill prints; the alternatives that weren't picked are dropped. */
   .vipr-seg-group {
     flex-wrap: wrap !important;
     gap: 1.5pt !important;
   }
+  .vipr-seg-btn:not(.active) { display: none !important; }
   .vipr-seg-btn {
     font-size: 5.5pt !important;
     padding: 1pt 3pt !important;
