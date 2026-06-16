@@ -179,13 +179,16 @@ function FieldHint({ text }: { text: string }) {
   );
 }
 
-function VSection({ title, icon, id, progress, children }: {
+function VSection({ title, icon, id, progress, printEmpty, children }: {
   title: string; icon: React.ReactNode; id?: string;
   progress?: { done: number; total: number };
+  // When nothing in the section is selected the whole card drops out of the
+  // printout — an empty section header only adds noise on the printed spec.
+  printEmpty?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <div className="vipr-card print-section" id={id}>
+    <div className={`vipr-card print-section${printEmpty ? " print-empty" : ""}`} id={id}>
       <div className="vipr-card-header">
         <span style={{ color: "var(--vipr-orange)" }}>{icon}</span>
         <span className="vipr-card-header-title">{title}</span>
@@ -210,7 +213,7 @@ function VSelect({
 }) {
   const empty = options.length === 0 && !disabled;
   return (
-    <div>
+    <div className={value ? undefined : "print-empty"}>
       <VLabel label={label} code={code} required={required} />
       <Select value={value} onValueChange={onChange} disabled={disabled || empty}>
         <SelectTrigger className="vipr-select-trigger h-[30px] text-xs"
@@ -238,7 +241,7 @@ function VSegmented({
 }) {
   const slug = label.replace(/\s+/g, '-').toLowerCase();
   return (
-    <div>
+    <div className={value ? undefined : "print-empty"}>
       <VLabel label={label} code={code} required={required} />
       <div className="vipr-seg-group">
         {options.map(o => (
@@ -281,7 +284,7 @@ function VInput({
   placeholder?: string; type?: string; required?: boolean;
 }) {
   return (
-    <div>
+    <div className={value ? undefined : "print-empty"}>
       <VLabel label={label} code={code} required={required} />
       <input
         className="vipr-input"
@@ -299,7 +302,7 @@ function VCheck({ label, code, checked, onChange }: {
   label: string; code?: string; checked: boolean; onChange: (v: boolean) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 cursor-pointer select-none py-0.5">
+    <label className={`flex items-center gap-2 cursor-pointer select-none py-0.5${checked ? "" : " print-empty"}`}>
       <input
         type="checkbox"
         className="vipr-checkbox"
@@ -601,6 +604,16 @@ export default function RequestForm() {
     return { done, total: countable.length };
   };
 
+  // Does the section hold at least one selected value? Drives whether the card
+  // appears on the printout — sections with nothing chosen are omitted so the
+  // printed spec lists only what was actually selected.
+  const hasAnyValue = (...keys: (keyof FormState)[]) =>
+    keys.some(k => {
+      if (isHidden(k)) return false;
+      const v = form[k];
+      return typeof v === "boolean" ? v : typeof v === "string" && v.trim() !== "";
+    });
+
   // ── Form handlers ─────────────────────────────────────────────────────────
   const modelsForMfr = configs.filter(c => c.manufacturer === form.manufacturer);
 
@@ -748,7 +761,8 @@ export default function RequestForm() {
           {/* ── BASIC INFO ───────────────────────────────────────────────── */}
           {anyVisible("configName","requestDate","dateRequired","salesPerson","customerName","city","state") && (
             <VSection title="Basic Information" icon={<FileText size={13} />} id="section-basic"
-              progress={progressOf("configName","requestDate","dateRequired","salesPerson","customerName","city","state")}>
+              progress={progressOf("configName","requestDate","dateRequired","salesPerson","customerName","city","state")}
+              printEmpty={!hasAnyValue("configName","requestDate","dateRequired","salesPerson","customerName","city","state")}>
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
                 {show("configName",   <VInput label="Config Name" required={isRequired("configName")} value={form.configName} onChange={up("configName")} placeholder="Auto-generated" />)}
                 {show("requestDate",  <VInput label="Request Date" required={isRequired("requestDate")} value={form.requestDate} onChange={up("requestDate")} type="date" />)}
@@ -763,7 +777,8 @@ export default function RequestForm() {
 
           {/* ── CHASSIS SELECTION ────────────────────────────────────────── */}
           <VSection title="Chassis Selection" icon={<Truck size={13} />} id="section-chassis"
-            progress={progressOf("manufacturer","truckModel","apparatusType","cabConfig")}>
+            progress={progressOf("manufacturer","truckModel","apparatusType","cabConfig")}
+            printEmpty={!hasAnyValue("manufacturer","truckModel","apparatusType","cabConfig")}>
             <div className="flex flex-wrap items-end gap-4">
               {/* Manufacturer pills */}
               <div>
@@ -827,7 +842,8 @@ export default function RequestForm() {
             {/* Engine & Drivetrain */}
             {anyVisible("engine","engineHp","engineBrake","transmission","topSpeed") && (
               <VSection title="Engine & Drivetrain" icon={<Cog size={13} />} id="section-engine"
-                progress={progressOf("engine","engineHp","engineBrake","transmission","topSpeed")}>
+                progress={progressOf("engine","engineHp","engineBrake","transmission","topSpeed")}
+                printEmpty={!hasAnyValue("engine","engineHp","engineBrake","transmission","topSpeed")}>
                 <div className="grid grid-cols-2 gap-3">
                   {show("engine",       <VSelect label="Engine" code="101" required={isRequired("engine")} value={form.engine} onChange={up("engine")}
                     options={getOptions("engine")} disabled={!form.truckModel}
@@ -849,7 +865,8 @@ export default function RequestForm() {
             {/* Axles & Brakes */}
             {anyVisible("caMeasurement","frontAxle","awd","rearAxle","diffLock","brakes") && (
               <VSection title="Axles & Brakes" icon={<Cog size={13} />} id="section-axles"
-                progress={progressOf("caMeasurement","frontAxle","rearAxle","brakes")}>
+                progress={progressOf("caMeasurement","frontAxle","rearAxle","brakes")}
+                printEmpty={!hasAnyValue("caMeasurement","frontAxle","awd","rearAxle","diffLock","brakes")}>
                 <div className="grid grid-cols-2 gap-3">
                   {show("caMeasurement", <VInput label="CA Measurement" required={isRequired("caMeasurement")} value={form.caMeasurement} onChange={up("caMeasurement")} placeholder='e.g. 84"' />)}
                   {show("brakes",
@@ -880,7 +897,8 @@ export default function RequestForm() {
           {/* ── Water & Pump ─────────────────────────────────────────────── */}
           {anyVisible("waterTankSize","pumpType","ptoConfig","heatExchanger") && (
             <VSection title="Water & Pump Systems" icon={<Droplets size={13} />} id="section-water"
-              progress={progressOf("waterTankSize","pumpType","ptoConfig")}>
+              progress={progressOf("waterTankSize","pumpType","ptoConfig")}
+              printEmpty={!hasAnyValue("waterTankSize","pumpType","ptoConfig","heatExchanger")}>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {show("waterTankSize", <VInput label="Tank Size (gal)" required={isRequired("waterTankSize")} value={form.waterTankSize} onChange={up("waterTankSize")} placeholder="gallons" type="number" />)}
                 {show("pumpType",      <VChoice label="Pump Type" code="AA3" required={isRequired("pumpType")} value={form.pumpType} onChange={up("pumpType")}
@@ -903,7 +921,8 @@ export default function RequestForm() {
           {/* ── Interior ────────────────────────────────────────────────── */}
           {anyVisible("driverSeat","officerSeat","rearSeats","seatMaterial","sunVisor","ramMount","rearViewCamera") && (
             <VSection title="Interior Configuration" icon={<Armchair size={13} />} id="section-interior"
-              progress={progressOf("driverSeat","officerSeat","rearSeats","seatMaterial","sunVisor","ramMount","rearViewCamera")}>
+              progress={progressOf("driverSeat","officerSeat","rearSeats","seatMaterial","sunVisor","ramMount","rearViewCamera")}
+              printEmpty={!hasAnyValue("driverSeat","officerSeat","rearSeats","seatMaterial","sunVisor","ramMount","rearViewCamera")}>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 {show("driverSeat",     <VChoice label="Driver Seat" code="756" required={isRequired("driverSeat")} value={form.driverSeat} onChange={up("driverSeat")}
                   options={getOptions("driverSeat")} hint={filterHint("driverSeat")} />)}
@@ -926,7 +945,8 @@ export default function RequestForm() {
           {/* ── Exterior ────────────────────────────────────────────────── */}
           {anyVisible("paintColor","paintCode","paintScheme","airHornControls","tankScr","airHorns","bumper","wheels","ledHeadlights") && (
             <VSection title="Exterior Configuration" icon={<Palette size={13} />} id="section-exterior"
-              progress={progressOf("paintColor","paintCode","paintScheme","airHornControls","tankScr","airHorns","bumper","wheels")}>
+              progress={progressOf("paintColor","paintCode","paintScheme","airHornControls","tankScr","airHorns","bumper","wheels")}
+              printEmpty={!hasAnyValue("paintColor","paintCode","paintScheme","airHornControls","tankScr","airHorns","bumper","wheels","ledHeadlights")}>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 {show("paintColor",      <VInput label="Paint Color" code="065" required={isRequired("paintColor")} value={form.paintColor} onChange={up("paintColor")} placeholder="e.g. Red" />)}
                 {show("paintCode",       <VInput label="Paint Code" required={isRequired("paintCode")} value={form.paintCode} onChange={up("paintCode")} placeholder="e.g. PPG 70117" />)}
@@ -953,7 +973,8 @@ export default function RequestForm() {
 
           {/* ── Comments ────────────────────────────────────────────────── */}
           {show("comments",
-            <VSection title={`Additional Comments & Specifications${isRequired("comments") ? " *" : ""}`} icon={<FileText size={13} />} id="section-comments">
+            <VSection title={`Additional Comments & Specifications${isRequired("comments") ? " *" : ""}`} icon={<FileText size={13} />} id="section-comments"
+              printEmpty={form.comments.trim() === ""}>
               <textarea
                 value={form.comments}
                 onChange={e => up("comments")(e.target.value)}
