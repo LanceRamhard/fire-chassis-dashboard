@@ -5,8 +5,11 @@ import { useToast } from "@/hooks/use-toast";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Printer, Save, RefreshCw, Truck, Cog, Palette, FileText, Droplets, Armchair,
-  GitBranch, AlertTriangle, CheckCircle2, ClipboardCheck,
+  GitBranch, AlertTriangle, CheckCircle2, ClipboardCheck, CalendarIcon,
 } from "lucide-react";
+import { format, parse, isValid } from "date-fns";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { ChassisConfig, DropdownOptions, DependencyRule, RuleCondition } from "@shared/schema";
 import { ruleConditions } from "@shared/schema";
 import {
@@ -294,6 +297,54 @@ function VInput({
         placeholder={placeholder}
         data-testid={`input-${label.replace(/\s+/g, '-').toLowerCase()}`}
       />
+    </div>
+  );
+}
+
+// Date field rendered as a styled calendar drop-down. Keeps the same
+// `yyyy-MM-dd` string value as the old native date input so nothing else
+// in the form needs to change.
+function VDate({
+  label, code, value, onChange, required,
+}: {
+  label: string; code?: string; value: string; onChange: (v: string) => void; required?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const selected = value ? parse(value, "yyyy-MM-dd", new Date()) : undefined;
+  const valid = selected && isValid(selected) ? selected : undefined;
+  return (
+    <div className={value ? undefined : "print-empty"}>
+      <VLabel label={label} code={code} required={required} />
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="vipr-input flex items-center justify-between text-left"
+            data-testid={`input-${label.replace(/\s+/g, '-').toLowerCase()}`}
+          >
+            <span style={{ color: valid ? "var(--vipr-text)" : "var(--vipr-text-faint)" }}>
+              {valid ? format(valid, "MMM d, yyyy") : "Select date"}
+            </span>
+            <CalendarIcon size={13} style={{ flexShrink: 0, opacity: 0.6 }} />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          className="w-auto p-0"
+          align="start"
+          style={{ background: "var(--vipr-surface-2)", border: "1px solid var(--vipr-border)", color: "var(--vipr-text)" }}
+        >
+          <Calendar
+            mode="single"
+            selected={valid}
+            defaultMonth={valid}
+            onSelect={(d) => {
+              onChange(d ? format(d, "yyyy-MM-dd") : "");
+              setOpen(false);
+            }}
+            initialFocus
+          />
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
@@ -765,8 +816,8 @@ export default function RequestForm() {
               printEmpty={!hasAnyValue("configName","requestDate","dateRequired","salesPerson","customerName","city","state")}>
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
                 {show("configName",   <VInput label="Config Name" required={isRequired("configName")} value={form.configName} onChange={up("configName")} placeholder="Auto-generated" />)}
-                {show("requestDate",  <VInput label="Request Date" required={isRequired("requestDate")} value={form.requestDate} onChange={up("requestDate")} type="date" />)}
-                {show("dateRequired", <VInput label="Date Required" required={isRequired("dateRequired")} value={form.dateRequired} onChange={up("dateRequired")} type="date" />)}
+                {show("requestDate",  <VDate label="Request Date" required={isRequired("requestDate")} value={form.requestDate} onChange={up("requestDate")} />)}
+                {show("dateRequired", <VDate label="Date Required" required={isRequired("dateRequired")} value={form.dateRequired} onChange={up("dateRequired")} />)}
                 {show("salesPerson",  <VSelect label="Sales Person" required={isRequired("salesPerson")} value={form.salesPerson} onChange={up("salesPerson")} options={getOptions("salesPerson")} />)}
                 {show("customerName", <VInput label="Customer Name" required={isRequired("customerName")} value={form.customerName} onChange={up("customerName")} placeholder="Customer name" />)}
                 {show("city",         <VInput label="City" required={isRequired("city")} value={form.city} onChange={up("city")} placeholder="City" />)}

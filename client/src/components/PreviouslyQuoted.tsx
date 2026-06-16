@@ -16,7 +16,9 @@ import {
 import type { QuoteWithFiles, ChassisRequest, ChassisRequestWithFiles, ChassisConfig } from "@shared/schema";
 import { MANUFACTURERS, APPARATUS_TYPES, ALL_CABS, ALL_ENGINES, ALL_FRONT_AXLES, ALL_REAR_AXLES } from "@/lib/chassis-data";
 import { scheduleFormLoad } from "./RequestForm";
-import { format } from "date-fns";
+import { format, parse, isValid } from "date-fns";
+import { Calendar as CalendarPicker } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 // Resolve a request's truck-model id (e.g. "m2_106") to its label ("M2 106").
 function modelLabelFor(req: ChassisRequest, configs: ChassisConfig[]): string {
@@ -245,6 +247,7 @@ export function UploadQuoteDialog(
   const [rearAxle, setRearAxle] = useState("");
   const [quotedPrice, setQuotedPrice] = useState("");
   const [quoteDate, setQuoteDate] = useState("");
+  const [quoteDateOpen, setQuoteDateOpen] = useState(false);
   const [notes, setNotes] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -412,8 +415,35 @@ export function UploadQuoteDialog(
           </div>
           <div>
             <div className="vipr-field-label">Quote Date</div>
-            <input className="vipr-input" type="date" value={quoteDate} onChange={e => setQuoteDate(e.target.value)}
-              data-testid="input-quote-date" />
+            <Popover open={quoteDateOpen} onOpenChange={setQuoteDateOpen}>
+              <PopoverTrigger asChild>
+                <button type="button" className="vipr-input flex items-center justify-between text-left"
+                  data-testid="input-quote-date">
+                  {(() => {
+                    const d = quoteDate ? parse(quoteDate, "yyyy-MM-dd", new Date()) : undefined;
+                    const valid = d && isValid(d) ? d : undefined;
+                    return (
+                      <>
+                        <span style={{ color: valid ? "var(--vipr-text)" : "var(--vipr-text-faint)" }}>
+                          {valid ? format(valid, "MMM d, yyyy") : "Select date"}
+                        </span>
+                        <Calendar size={13} style={{ flexShrink: 0, opacity: 0.6 }} />
+                      </>
+                    );
+                  })()}
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0" align="start"
+                style={{ background: "var(--vipr-surface-2)", border: "1px solid var(--vipr-border)", color: "var(--vipr-text)" }}>
+                <CalendarPicker
+                  mode="single"
+                  selected={quoteDate && isValid(parse(quoteDate, "yyyy-MM-dd", new Date())) ? parse(quoteDate, "yyyy-MM-dd", new Date()) : undefined}
+                  defaultMonth={quoteDate && isValid(parse(quoteDate, "yyyy-MM-dd", new Date())) ? parse(quoteDate, "yyyy-MM-dd", new Date()) : undefined}
+                  onSelect={(d) => { setQuoteDate(d ? format(d, "yyyy-MM-dd") : ""); setQuoteDateOpen(false); }}
+                  initialFocus
+                />
+              </PopoverContent>
+            </Popover>
           </div>
           <div style={{ gridColumn: "1 / -1" }}>
             <div className="vipr-field-label">Notes</div>
