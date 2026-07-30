@@ -3,6 +3,7 @@ import { ClipboardList, Settings, Flame, Sun, Moon, FileText } from "lucide-reac
 import RequestForm from "@/components/RequestForm";
 import PreviouslyQuoted from "@/components/PreviouslyQuoted";
 import ConfigAdmin from "@/components/ConfigAdmin";
+import UserIdentity from "@/components/UserIdentity";
 import { PerplexityAttribution } from "@/components/PerplexityAttribution";
 
 const TABS = [
@@ -84,8 +85,10 @@ export default function Dashboard() {
           })}
         </nav>
 
-        {/* Right — theme toggle + badge */}
+        {/* Right — current user, theme toggle + badge */}
         <div className="ml-auto flex items-center gap-2">
+
+          <UserIdentity />
 
           {/* Dark / Light toggle */}
           <button

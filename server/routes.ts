@@ -3,9 +3,14 @@ import { createServer, type Server } from "http";
 import fs from "fs";
 import { storage } from "./storage";
 import { quoteUpload, decodeOriginalName, deleteStoredFile, storedFilePath } from "./uploads";
+import { identify, currentUser } from "./identity";
 import { z } from "zod";
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
+  // Resolve the caller's display name before any handler runs, so creating a
+  // row can stamp who made it.
+  app.use(identify);
+
   // ── Chassis Requests ──────────────────────────────────────────────────────
   app.get("/api/requests", async (_req, res) => {
     res.json(await storage.getChassisRequests());
@@ -25,12 +30,25 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: parsed.error.message });
-    // Pass formData as-is; storage layer serializes it
-    res.json(await storage.createChassisRequest(parsed.data as any));
+    // Pass formData as-is; storage layer serializes it. The creator comes from
+    // the identity header, never the body, so it can't be spoofed by a payload.
+    res.json(await storage.createChassisRequest({
+      ...(parsed.data as any),
+      createdBy: currentUser(req),
+    }));
   });
 
   app.patch("/api/requests/:id", async (req, res) => {
-    const updated = await storage.updateChassisRequest(Number(req.params.id), req.body);
+    // Validated so an edit can only touch these three fields — notably not
+    // createdBy, which stays with whoever first saved the request.
+    const schema = z.object({
+      configName:   z.string().min(1).optional(),
+      manufacturer: z.string().min(1).optional(),
+      formData:     z.unknown().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.message });
+    const updated = await storage.updateChassisRequest(Number(req.params.id), parsed.data as any);
     if (!updated) return res.status(404).json({ message: "Not found" });
     res.json(updated);
   });
@@ -185,7 +203,11 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (files.length === 0) {
       return res.status(400).json({ message: "At least one file is required" });
     }
-    res.json(await storage.createQuote(parsed.data, files));
+    // Attribute the upload to the caller unless they named someone else explicitly.
+    res.json(await storage.createQuote({
+      ...parsed.data,
+      uploadedBy: parsed.data.uploadedBy ?? currentUser(req) ?? undefined,
+    }, files));
   });
 
   app.patch("/api/quotes/:id", async (req, res) => {

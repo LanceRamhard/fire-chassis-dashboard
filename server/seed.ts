@@ -15,6 +15,7 @@ export function createTables() {
       config_name  TEXT    NOT NULL,
       manufacturer TEXT    NOT NULL,
       form_data    TEXT    NOT NULL,
+      created_by   TEXT,
       created_at   INTEGER NOT NULL,
       updated_at   INTEGER NOT NULL
     );
@@ -137,6 +138,14 @@ export function createTables() {
   if (quoteCols.length > 0 && !quoteCols.some(c => c.name === "request_id")) {
     sqlite.exec(`ALTER TABLE quotes ADD COLUMN request_id INTEGER REFERENCES chassis_requests(id) ON DELETE SET NULL`);
     console.log("[seed] Added request_id link column to quotes.");
+  }
+
+  // Idempotent migration: add the creator column to pre-existing request tables.
+  // Rows saved before identities existed keep NULL and render as unattributed.
+  const requestCols = sqlite.prepare(`PRAGMA table_info(chassis_requests)`).all() as { name: string }[];
+  if (requestCols.length > 0 && !requestCols.some(c => c.name === "created_by")) {
+    sqlite.exec(`ALTER TABLE chassis_requests ADD COLUMN created_by TEXT`);
+    console.log("[seed] Added created_by column to chassis_requests.");
   }
 
   // Idempotent migration: add the truck-spec columns (engine, axle ratings) so
