@@ -3,11 +3,16 @@ import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
 // ─── Saved Chassis Requests ──────────────────────────────────────────────────
+// createdBy records who saved the request, so a shared list stays attributable
+// when several people work at once. It is set server-side from the caller's
+// identity header (never from the request body) and is immutable after create.
+// Free text, like quotes.uploadedBy — it becomes a user reference once logins land.
 export const chassisRequests = sqliteTable("chassis_requests", {
   id:           integer("id").primaryKey({ autoIncrement: true }),
   configName:   text("config_name").notNull(),
   manufacturer: text("manufacturer").notNull(),
   formData:     text("form_data").notNull(),          // JSON stored as text
+  createdBy:    text("created_by"),                   // null for rows saved before identities existed
   createdAt:    integer("created_at", { mode: "timestamp" }).notNull(),
   updatedAt:    integer("updated_at", { mode: "timestamp" }).notNull(),
 });

@@ -140,6 +140,7 @@ export class DatabaseStorage implements IStorage {
       configName:   req.configName,
       manufacturer: req.manufacturer,
       formData:     toJson(req.formData),
+      createdBy:    req.createdBy ?? null,
       createdAt:    now,
       updatedAt:    now,
     }).returning().get();
@@ -147,6 +148,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateChassisRequest(id: number, req: Partial<InsertChassisRequest>): Promise<ChassisRequestWithFiles | undefined> {
+    // createdBy is deliberately absent: the creator is whoever first saved the
+    // request and editing it — by them or anyone else — must not reassign it.
     const updates: Record<string, unknown> = { updatedAt: new Date() };
     if (req.configName   !== undefined) updates.configName   = req.configName;
     if (req.manufacturer !== undefined) updates.manufacturer = req.manufacturer;

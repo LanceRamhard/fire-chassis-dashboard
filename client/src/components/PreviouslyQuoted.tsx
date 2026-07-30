@@ -1,10 +1,11 @@
 import { useState, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest, API_BASE, queryClient } from "@/lib/queryClient";
+import { apiRequest, API_BASE, queryClient, userHeaders } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useUserName } from "@/lib/user";
 import {
   Upload, Trash2, Search, FileText, Truck, Calendar, DollarSign, Download, Paperclip, FileQuestion, Link2,
-  Cog, Gauge, ArrowUp, ArrowDown, SlidersHorizontal, X, FolderOpen, MapPin,
+  Cog, Gauge, ArrowUp, ArrowDown, SlidersHorizontal, X, FolderOpen, MapPin, UserRound,
 } from "lucide-react";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
@@ -67,6 +68,7 @@ interface Row {
   rearAxle: string | null;
   price: string | null;           // quotes only
   quoteDate: string | null;       // quotes only
+  createdBy: string | null;       // who saved/uploaded it; null on pre-identity rows
   createdAt: Date;
   searchText: string;
 }
@@ -85,8 +87,9 @@ function quoteRow(q: QuoteWithFiles): Row {
     rearAxle: q.rearAxle || null,
     price: q.quotedPrice || null,
     quoteDate: q.quoteDate || null,
+    createdBy: q.uploadedBy || null,
     createdAt: new Date(q.createdAt),
-    searchText: [q.title, q.truckModel, q.notes, ...q.files.map(f => f.originalName)]
+    searchText: [q.title, q.truckModel, q.notes, q.uploadedBy, ...q.files.map(f => f.originalName)]
       .filter(Boolean).join(" ").toLowerCase(),
   };
 }
@@ -106,8 +109,9 @@ function requestRow(r: ChassisRequestWithFiles, configs: ChassisConfig[]): Row {
     rearAxle: fd.rearAxle || null,
     price: null,
     quoteDate: null,
+    createdBy: r.createdBy || null,
     createdAt: new Date(r.createdAt),
-    searchText: [r.configName, fd.customerName, fd.city, fd.state, ...r.files.map(f => f.originalName)]
+    searchText: [r.configName, fd.customerName, fd.city, fd.state, r.createdBy, ...r.files.map(f => f.originalName)]
       .filter(Boolean).join(" ").toLowerCase(),
   };
 }
@@ -293,7 +297,7 @@ export function UploadQuoteDialog(
       if (quoteDate)          fd.append("quoteDate", quoteDate);
       if (notes.trim())       fd.append("notes", notes.trim());
       files.forEach(f => fd.append("files", f));
-      const res = await fetch(`${API_BASE}/api/quotes`, { method: "POST", body: fd });
+      const res = await fetch(`${API_BASE}/api/quotes`, { method: "POST", body: fd, headers: userHeaders() });
       if (!res.ok) throw new Error((await res.text()) || res.statusText);
       return res.json();
     },
@@ -476,7 +480,7 @@ function AttachDocumentsDialog({ requestId, configName }: { requestId: number; c
     mutationFn: async () => {
       const fd = new FormData();
       files.forEach(f => fd.append("files", f));
-      const res = await fetch(`${API_BASE}/api/requests/${requestId}/files`, { method: "POST", body: fd });
+      const res = await fetch(`${API_BASE}/api/requests/${requestId}/files`, { method: "POST", body: fd, headers: userHeaders() });
       if (!res.ok) throw new Error((await res.text()) || res.statusText);
       return res.json();
     },
@@ -562,9 +566,11 @@ export default function PreviouslyQuoted({ onLoad }: { onLoad?: () => void } = {
   const { toast } = useToast();
   const [search, setSearch] = useState("");
   const [mfrFilter, setMfrFilter] = useState("all");
+  const [ownerFilter, setOwnerFilter] = useState<"everyone" | "mine">("everyone");
   const [specFilters, setSpecFilters] = useState<SpecFilters>(NO_SPEC_FILTERS);
   const [sortKey, setSortKey] = useState<SortKey>("added");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const userName = useUserName();
 
   const setSpecFilter = (key: SpecFilterKey, value: string) =>
     setSpecFilters(prev => ({ ...prev, [key]: value }));
@@ -581,7 +587,7 @@ export default function PreviouslyQuoted({ onLoad }: { onLoad?: () => void } = {
 
   const deleteQuoteMutation = useMutation({
     mutationFn: async (id: number) => {
-      const res = await fetch(`${API_BASE}/api/quotes/${id}`, { method: "DELETE" });
+      const res = await fetch(`${API_BASE}/api/quotes/${id}`, { method: "DELETE", headers: userHeaders() });
       if (!res.ok) throw new Error((await res.text()) || res.statusText);
     },
     onSuccess: () => {
@@ -621,9 +627,10 @@ export default function PreviouslyQuoted({ onLoad }: { onLoad?: () => void } = {
     const s = search.toLowerCase();
     const matchSearch = !s || r.searchText.includes(s);
     const matchMfr = mfrFilter === "all" || r.manufacturer === mfrFilter;
+    const matchOwner = ownerFilter === "everyone" || r.createdBy === userName;
     const matchSpecs = SPEC_FILTERS.every(f =>
       specFilters[f.key] === "all" || f.pick(r) === specFilters[f.key]);
-    return matchSearch && matchMfr && matchSpecs;
+    return matchSearch && matchMfr && matchOwner && matchSpecs;
   });
 
   const sorted = sortRows(filtered, sortKey, sortDir);
@@ -654,6 +661,27 @@ export default function PreviouslyQuoted({ onLoad }: { onLoad?: () => void } = {
             </button>
           ))}
         </div>
+        {/* Everyone / Mine — only meaningful once this browser has a name */}
+        {userName && (
+          <div className="flex gap-1 items-center">
+            {/* Divider — these filter by person, not by manufacturer */}
+            <span style={{ width: "1px", alignSelf: "stretch", background: "var(--vipr-border)", margin: "0 4px" }} />
+            {([
+              { id: "everyone", label: "Everyone" },
+              { id: "mine",     label: "Mine" },
+            ] as const).map(o => (
+              <button
+                key={o.id}
+                onClick={() => setOwnerFilter(o.id)}
+                className={`vipr-mfr-btn ${ownerFilter === o.id ? "active" : ""}`}
+                title={o.id === "mine" ? `Only requests and quotes created by ${userName}` : "Everyone's requests and quotes"}
+                data-testid={`button-owner-${o.id}`}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex items-center gap-1 ml-auto">
           <span style={{ fontSize: "10px", color: "var(--vipr-text-muted)" }}>Sort</span>
           <select
@@ -880,8 +908,27 @@ export default function PreviouslyQuoted({ onLoad }: { onLoad?: () => void } = {
                   {isQuote ? (
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1" style={{ fontSize: "10px", color: "var(--vipr-text-faint)" }}>
-                        <Calendar size={9} />
-                        Added {format(r.createdAt, "MMM d, yyyy")}
+                        <Calendar size={9} style={{ flexShrink: 0 }} />
+                        {/* Date holds its width; a long name ellipsizes instead of wrapping it */}
+                        <span style={{ flexShrink: 0, whiteSpace: "nowrap" }}>
+                          Added {format(r.createdAt, "MMM d, yyyy")}
+                        </span>
+                        {/* Who made it — highlighted when it's the current user's own */}
+                        {r.createdBy && (
+                          <span
+                            className="flex items-center gap-1"
+                            style={{
+                              minWidth: 0, flex: "0 1 auto",
+                              color: r.createdBy === userName ? "var(--vipr-orange)" : "var(--vipr-text-faint)",
+                              overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                            }}
+                            title={`Created by ${r.createdBy}`}
+                            data-testid={`text-creator-${r.key}`}
+                          >
+                            <UserRound size={9} style={{ flexShrink: 0 }} />
+                            {r.createdBy === userName ? "You" : r.createdBy}
+                          </span>
+                        )}
                       </div>
                       <AlertDialog>
                         <AlertDialogTrigger asChild>
@@ -917,8 +964,27 @@ export default function PreviouslyQuoted({ onLoad }: { onLoad?: () => void } = {
                   ) : (
                     <>
                       <div className="flex items-center gap-1" style={{ fontSize: "10px", color: "var(--vipr-text-faint)", marginBottom: "8px" }}>
-                        <Calendar size={9} />
-                        Added {format(r.createdAt, "MMM d, yyyy")}
+                        <Calendar size={9} style={{ flexShrink: 0 }} />
+                        {/* Date holds its width; a long name ellipsizes instead of wrapping it */}
+                        <span style={{ flexShrink: 0, whiteSpace: "nowrap" }}>
+                          Added {format(r.createdAt, "MMM d, yyyy")}
+                        </span>
+                        {/* Who made it — highlighted when it's the current user's own */}
+                        {r.createdBy && (
+                          <span
+                            className="flex items-center gap-1"
+                            style={{
+                              minWidth: 0, flex: "0 1 auto",
+                              color: r.createdBy === userName ? "var(--vipr-orange)" : "var(--vipr-text-faint)",
+                              overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                            }}
+                            title={`Created by ${r.createdBy}`}
+                            data-testid={`text-creator-${r.key}`}
+                          >
+                            <UserRound size={9} style={{ flexShrink: 0 }} />
+                            {r.createdBy === userName ? "You" : r.createdBy}
+                          </span>
+                        )}
                       </div>
                       <div className="flex gap-1.5">
                         <button
